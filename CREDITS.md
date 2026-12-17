@@ -61,3 +61,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+## AR preview
+
+For supported mobile browsers the camera tracking option loads the [8th Wall engine binary 1.0.0](https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1.0.0/LICENSE) from jsDelivr. The optional hand experiment loads [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) from jsDelivr and Google's [Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) model. These resources are requested separately by the browser. The preview processes camera frames locally.
