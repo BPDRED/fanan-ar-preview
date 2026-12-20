@@ -71,7 +71,7 @@ export function handGestures(emit){
 export async function createHands({emit,onError}){
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')
   throw new Error('This browser needs support for background graphics to use hand controls.')
- const worker=new Worker(new URL('./hands-worker.mjs',import.meta.url),{type:'module'})
+ const worker=new Worker(new URL('./hands-worker.mjs?v=05',import.meta.url),{type:'module'})
  const gestures=handGestures(emit)
  let busy=false,closed=false,last=-Infinity,stale,timeout
  function close(){
