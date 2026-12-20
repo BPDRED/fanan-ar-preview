@@ -1,3 +1,4 @@
+import {handGuard} from './hand-guard.mjs?v=07'
 // Normalized screen coordinates. Ratios use pixel distances so that the same
 // thresholds work in portrait and landscape and at different distances.
 export function handGestures(emit){
@@ -81,11 +82,13 @@ export function handGestures(emit){
  return {feed,lost}
 }
 
-export async function createHands({emit,onError}){
+export async function createHands({emit,onError,onQuality}){
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')
   throw new Error('This browser needs support for background graphics to use hand controls.')
- const worker=new Worker(new URL('./hands-worker.mjs?v=06',import.meta.url),{type:'module'})
- const gestures=handGestures(emit)
+ const worker=new Worker(new URL('./hands-worker.mjs?v=07',import.meta.url),{type:'module'})
+ const gestures=handGestures(emit),guard=handGuard()
+ let epoch=0,sentEpoch=0,sentAt=0
+ function reset(){epoch++;clearTimeout(stale);gestures.lost();guard.reset()}
  let busy=false,closed=false,last=-Infinity,stale,timeout
  function close(){
   if(closed)return
@@ -97,7 +100,7 @@ export async function createHands({emit,onError}){
  function feed({data,width,height,now}){
   if(busy||closed||!Number.isFinite(now)||now-last<60)return
   if(!data||data.byteLength!==width*height*4||!width||!height)return
-  last=now;busy=true
+  last=now;busy=true;sentEpoch=epoch;sentAt=performance.now()
   // The tracking SDK reuses its CPU buffer immediately after each frame.
   const pixels=new Uint8ClampedArray(data).buffer
   worker.postMessage({pixels,width,height,now},[pixels])
@@ -121,11 +124,18 @@ export async function createHands({emit,onError}){
    if(closed)return
    clearTimeout(timeout)
    if(data.error){failed(new Error(data.error));return}
-   if(data.ready){ready=true;resolve({feed,close});return}
+   if(data.ready){ready=true;resolve({feed,close,reset});return}
    busy=false
    clearTimeout(stale)
+   if(epoch!==sentEpoch)return
+   const age=performance.now()-sentAt,state=guard.assess(data,age)
+   onQuality?.(state,age,data.quality)
+   if(!state.allow){gestures.lost();return}
    gestures.feed(data)
-   stale=setTimeout(gestures.lost,360)
+   stale=setTimeout(()=>{
+    gestures.lost();guard.reset()
+    onQuality?.({state:'idle',mask:false,allow:false})
+   },Math.max(80,270-age))
   }
  })
 }
