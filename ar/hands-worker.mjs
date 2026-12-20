@@ -9,7 +9,7 @@ async function start(){
  const detector=await HandLandmarker.createFromOptions(files,{
   baseOptions:{modelAssetPath:model,delegate:'CPU'},
   canvas:new OffscreenCanvas(1,1),runningMode:'VIDEO',numHands:1,
-  minHandDetectionConfidence:.65,minHandPresenceConfidence:.62,minTrackingConfidence:.57
+  minHandDetectionConfidence:.48,minHandPresenceConfidence:.45,minTrackingConfidence:.46
  })
  self.onmessage=({data:{pixels,width,height,now}})=>{
   try {

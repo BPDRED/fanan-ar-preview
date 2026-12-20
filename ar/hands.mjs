@@ -11,37 +11,40 @@ export function handGestures(emit){
  }
  function feed({points:p,now,width,height}){
   const elapsed=now-previous
-  if(elapsed>290)lost()
+  if(elapsed>340)lost()
   if(p.length!==21||p.some(v=>!Number.isFinite(v.x+v.y))){
-   if(elapsed>145)lost()
+   if(elapsed>(holding?235:palm?270:170))lost()
    return
   }
-  const dist=(a,b)=>Math.hypot((a.x-b.x)*width,(a.y-b.y)*height)
-  const span=dist(p[5],p[17]),length=dist(p[0],p[9])
-  const scale=(span+length)*.5
-  if(scale<.075*Math.min(width,height)||span<.36*length){lost();return}
-  previous=now
-  handVisible=true
+  const dist=(a,b)=>Math.hypot((p[a].x-p[b].x)*width,(p[a].y-p[b].y)*height)
+  const span=dist(5,17),length=dist(0,9),scale=(span+length)*.5
+  if(scale<.067*Math.min(width,height)||span<.23*length){if(elapsed>170)lost();return}
+  previous=now;handVisible=true
   const center={x:(p[0].x+p[9].x)/2,y:(p[0].y+p[9].y)/2}
-  emit({type:'points',...center,points:p})
   const tip={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2}
-  const ratio=dist(p[4],p[8])/scale
-  if(holding&&ratio>.49){
-   // Ignore the final finger separation motion, avoiding jumps on release.
+  const ratio=dist(4,8)/scale,depthGap=Math.abs((p[4].z||0)-(p[8].z||0))*width/scale
+  const fingers=[8,12,16,20].filter(i=>dist(0,i)>1.12*dist(0,i-2))
+  const open=fingers.length>=3&&(ratio>.52||depthGap>.55)
+  const pointing=!holding&&fingers.includes(8)&&fingers.length<=2&&ratio>.4
+  emit({type:'points',...center,points:p,pointing,open,now})
+  if(holding&&(ratio>.59||open)){
    release??=now
-   if(now-release>=50){
-    holding=false;const duration=release-press;release=press=null;cooldown=now+450
+   if(now-release>=45||ratio>.78){
+    holding=false;const duration=release-press;release=press=null;cooldown=now+420
     emit({type:'pinchend',duration,...cursor})
     cursor=null
    }
    return
   }
   release=null
-  if(holding||ratio<.29){
+  // Permit a short, clear contact in a single frame at phone sampling rates.
+  // Reject overlapping fingertips separated in depth, especially a side-on palm.
+  const contact=!open&&tip.x>=0&&tip.x<=1&&tip.y>=0&&tip.y<=1&&ratio<.40&&depthGap<.56
+  if(holding||contact||(press!==null&&ratio<.5&&now-press<190&&!open)){
    palm=null
    press??=now
-   if(!holding&&now-press<85)return
-   if(cursor&&dist(tip,cursor)>2*scale){lost();return}
+   if(!holding&&now-press<55&&!(ratio<.28&&depthGap<.42&&elapsed>=70))return
+   if(cursor&&Math.hypot((tip.x-cursor.x)*width,(tip.y-cursor.y)*height)>2*scale){lost();return}
    const k=1-Math.exp(-elapsed/55)
    cursor=cursor?{x:cursor.x+(tip.x-cursor.x)*k,y:cursor.y+(tip.y-cursor.y)*k}:tip
    emit({type:holding?'pinchmove':'pinchstart',duration:now-press,...cursor})
@@ -49,20 +52,30 @@ export function handGestures(emit){
    return
   }
   press=null
-  // Monocular push is an estimate. Require four extended fingers, a stable
-  // pause, shrinking width AND height, and little lateral or angular motion.
-  const open=ratio>.65&&[8,12,16,20].every(i=>dist(p[0],p[i])>1.15*dist(p[0],p[i-2]))
   if(!open||now<cooldown){palm=null;return}
-  if(!palm||now-palm.since>950||dist(center,palm.center)>.54*palm.scale||
-    Math.abs(span/length/(palm.span/palm.length)-1)>.22||
-    (now-palm.since<155&&Math.abs(scale/palm.scale-1)>.09)){
-   palm={center,span,length,scale,since:now}
+  // A palm can approach from the side or shrink as the arm extends away
+  // from the lens. Require motion across multiple frames in either case.
+  if(!palm||now-palm.since>1200){
+   palm={center,span,length,scale,since:now,count:1,last:center.x,travel:0,shrinking:0,prev:scale}
    return
   }
-  if(now-palm.since>=270&&span<palm.span*.78&&length<palm.length*.78){
-   emit({type:'push',...center})
-   cooldown=now+1100
-   palm=null
+  const dx=(center.x-palm.center.x)*width,dy=(center.y-palm.center.y)*height
+  palm.count++
+  palm.travel+=Math.abs(center.x-palm.last)*width;palm.last=center.x
+  if(scale<palm.prev*.97)palm.shrinking++
+  palm.prev=scale
+  if(palm.travel>.28*palm.scale&&Math.abs(dx)<palm.travel*.4){
+   palm=null;return
+  }
+  if(palm.count<3||now-palm.since<160)return
+  const sideways=Math.abs(dx)>.44*palm.scale&&Math.abs(dx)>.74*palm.travel&&Math.abs(dy)<.85*Math.abs(dx)
+  const forward=palm.shrinking>=2&&span<palm.span*.84&&length<palm.length*.84&&
+   Math.abs((span/length)/(palm.span/palm.length)-1)<.34&&Math.hypot(dx,dy)<.8*palm.scale
+  // Start a new stroke when the hand reverses at the edge of the frame.
+  if(sideways&&((center.x>.8&&dx>0)||(center.x<.2&&dx<0))){palm=null;return}
+  if(sideways||forward){
+   emit({type:forward?'push':'sweep',...center,dx:dx/width,start:palm.center,reach:scale/width})
+   cooldown=now+930;palm=null
   }
  }
  return {feed,lost}
@@ -71,7 +84,7 @@ export function handGestures(emit){
 export async function createHands({emit,onError}){
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')
   throw new Error('This browser needs support for background graphics to use hand controls.')
- const worker=new Worker(new URL('./hands-worker.mjs?v=05',import.meta.url),{type:'module'})
+ const worker=new Worker(new URL('./hands-worker.mjs?v=06',import.meta.url),{type:'module'})
  const gestures=handGestures(emit)
  let busy=false,closed=false,last=-Infinity,stale,timeout
  function close(){
@@ -112,7 +125,7 @@ export async function createHands({emit,onError}){
    busy=false
    clearTimeout(stale)
    gestures.feed(data)
-   stale=setTimeout(gestures.lost,300)
+   stale=setTimeout(gestures.lost,360)
   }
  })
 }
