@@ -4,7 +4,7 @@ export function handGestures(emit){
  let holding=false,previous=-Infinity,press=null,release=null,cursor=null
  let palm=null,cooldown=0,handVisible=false
  function lost(){
-  if(holding)emit({type:'pinchend',...cursor})
+  if(holding)emit({type:'pinchend',cancelled:true,...cursor})
   if(handVisible)emit({type:'points',x:0,y:0,points:[]})
   holding=handVisible=false
   palm=cursor=press=release=null
@@ -30,8 +30,8 @@ export function handGestures(emit){
    // Ignore the final finger separation motion, avoiding jumps on release.
    release??=now
    if(now-release>=50){
-    holding=false;release=press=null;cooldown=now+450
-    emit({type:'pinchend',...cursor})
+    holding=false;const duration=release-press;release=press=null;cooldown=now+450
+    emit({type:'pinchend',duration,...cursor})
     cursor=null
    }
    return
@@ -44,7 +44,7 @@ export function handGestures(emit){
    if(cursor&&dist(tip,cursor)>2*scale){lost();return}
    const k=1-Math.exp(-elapsed/55)
    cursor=cursor?{x:cursor.x+(tip.x-cursor.x)*k,y:cursor.y+(tip.y-cursor.y)*k}:tip
-   emit({type:holding?'pinchmove':'pinchstart',...cursor})
+   emit({type:holding?'pinchmove':'pinchstart',duration:now-press,...cursor})
    holding=true
    return
   }
