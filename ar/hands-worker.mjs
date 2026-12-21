@@ -1,4 +1,4 @@
-import {handSignal} from './hand-quality.mjs?v=07'
+import {handSignal} from './hand-quality.mjs?v=08'
 // This worker receives pixels from the active tracking camera. It never opens
 // a second stream or sends camera images or landmarks across the network.
 const visionBase='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
@@ -17,7 +17,9 @@ async function start(){
    const frame=new ImageData(new Uint8ClampedArray(pixels),width,height)
    const {landmarks}=detector.detectForVideo(frame,now)
    const points=(landmarks[0]||[]).map(({x,y,z})=>({x,y,z}))
-   postMessage({points,width,height,now,quality:handSignal(points,frame)})
+   const quality=handSignal(points,frame)
+   if(pixels instanceof ArrayBuffer&&pixels.byteLength)postMessage({points,width,height,now,quality,pixels},[pixels])
+   else postMessage({points,width,height,now,quality})
   }catch(error){fail(error)}
  }
  postMessage({ready:true})

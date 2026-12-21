@@ -1,4 +1,4 @@
-import {handGuard} from './hand-guard.mjs?v=07'
+import {handGuard} from './hand-guard.mjs?v=08'
 // Normalized screen coordinates. Ratios use pixel distances so that the same
 // thresholds work in portrait and landscape and at different distances.
 export function handGestures(emit){
@@ -85,24 +85,35 @@ export function handGestures(emit){
 export async function createHands({emit,onError,onQuality}){
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')
   throw new Error('This browser needs support for background graphics to use hand controls.')
- const worker=new Worker(new URL('./hands-worker.mjs?v=07',import.meta.url),{type:'module'})
+ const worker=new Worker(new URL('./hands-worker.mjs?v=08',import.meta.url),{type:'module'})
  const gestures=handGestures(emit),guard=handGuard()
  let epoch=0,sentEpoch=0,sentAt=0
  function reset(){epoch++;clearTimeout(stale);gestures.lost();guard.reset()}
- let busy=false,closed=false,last=-Infinity,stale,timeout
+ let busy=false,closed=false,last=-Infinity,stale,timeout,recycle=null,sentOwned=false
  function close(){
   if(closed)return
   closed=true
+  recycle=null
   clearTimeout(stale);clearTimeout(timeout)
   worker.terminate()
   gestures.lost()
  }
- function feed({data,width,height,now}){
+ function feed({data,width,height,now,owned=false}){
   if(busy||closed||!Number.isFinite(now)||now-last<60)return
   if(!data||data.byteLength!==width*height*4||!width||!height)return
   last=now;busy=true;sentEpoch=epoch;sentAt=performance.now()
-  // The tracking SDK reuses its CPU buffer immediately after each frame.
-  const pixels=new Uint8ClampedArray(data).buffer
+  const direct=owned===true&&data instanceof Uint8ClampedArray&&data.buffer instanceof ArrayBuffer&&data.byteOffset===0&&data.byteLength===data.buffer.byteLength
+  sentOwned=direct
+  let pixels
+  if(direct){
+   pixels=data.buffer
+  }else{
+   // The tracking SDK reuses its CPU buffer immediately after each frame.
+   const bytes=data.byteLength
+   pixels=recycle&&recycle.byteLength===bytes?recycle:new ArrayBuffer(bytes)
+   recycle=null
+   new Uint8ClampedArray(pixels).set(data instanceof Uint8ClampedArray||data instanceof Uint8Array?data:new Uint8Array(data.buffer||data,data.byteOffset||0,bytes))
+  }
   worker.postMessage({pixels,width,height,now},[pixels])
   timeout=setTimeout(()=>fail(new Error('Hand tracking stopped responding.')),3000)
  }
@@ -126,6 +137,7 @@ export async function createHands({emit,onError,onQuality}){
    if(data.error){failed(new Error(data.error));return}
    if(data.ready){ready=true;resolve({feed,close,reset});return}
    busy=false
+   if(!sentOwned&&data.pixels instanceof ArrayBuffer&&data.pixels.byteLength)recycle=data.pixels
    clearTimeout(stale)
    if(epoch!==sentEpoch)return
    const age=performance.now()-sentAt,state=guard.assess(data,age)
