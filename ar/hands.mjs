@@ -1,4 +1,4 @@
-import {handGuard} from './hand-guard.mjs?v=08'
+import {handGuard} from './hand-guard.mjs?v=09'
 // Normalized screen coordinates. Ratios use pixel distances so that the same
 // thresholds work in portrait and landscape and at different distances.
 export function handGestures(emit){
@@ -26,8 +26,13 @@ export function handGestures(emit){
   const ratio=dist(4,8)/scale,depthGap=Math.abs((p[4].z||0)-(p[8].z||0))*width/scale
   const fingers=[8,12,16,20].filter(i=>dist(0,i)>1.12*dist(0,i-2))
   const open=fingers.length>=3&&(ratio>.52||depthGap>.55)
-  const pointing=!holding&&fingers.includes(8)&&fingers.length<=2&&ratio>.4
+  // A V sign and a rolled fist produced false actions in the public replay.
+  // A relaxed middle finger still counts when the index clearly leads it.
+  const lead=dist(0,8)>1.16*dist(0,12)&&!fingers.includes(16)&&!fingers.includes(20)
+  const pointing=!holding&&fingers.includes(8)&&(fingers.length===1||lead)&&ratio>.4
+  const fist=!fingers.length&&dist(0,8)<1.28*scale&&dist(5,8)<dist(5,6)
   emit({type:'points',...center,points:p,pointing,open,now})
+  if(holding&&fist){lost();return}
   if(holding&&(ratio>.59||open)){
    release??=now
    if(now-release>=45||ratio>.78){
@@ -40,11 +45,11 @@ export function handGestures(emit){
   release=null
   // Permit a short, clear contact in a single frame at phone sampling rates.
   // Reject overlapping fingertips separated in depth, especially a side-on palm.
-  const contact=!open&&tip.x>=0&&tip.x<=1&&tip.y>=0&&tip.y<=1&&ratio<.40&&depthGap<.56
-  if(holding||contact||(press!==null&&ratio<.5&&now-press<190&&!open)){
+  const contact=!fist&&!open&&tip.x>=0&&tip.x<=1&&tip.y>=0&&tip.y<=1&&ratio<.40&&depthGap<.56
+  if(holding||contact||(!fist&&press!==null&&ratio<.5&&now-press<190&&!open)){
    palm=null
    press??=now
-   if(!holding&&now-press<55&&!(ratio<.28&&depthGap<.42&&elapsed>=70))return
+   if(!holding&&now-press<55&&!(ratio<.28&&depthGap<.42&&Number.isFinite(elapsed)&&elapsed>=70))return
    if(cursor&&Math.hypot((tip.x-cursor.x)*width,(tip.y-cursor.y)*height)>2*scale){lost();return}
    const k=1-Math.exp(-elapsed/55)
    cursor=cursor?{x:cursor.x+(tip.x-cursor.x)*k,y:cursor.y+(tip.y-cursor.y)*k}:tip
@@ -65,12 +70,14 @@ export function handGestures(emit){
   palm.travel+=Math.abs(center.x-palm.last)*width;palm.last=center.x
   if(scale<palm.prev*.97)palm.shrinking++
   palm.prev=scale
-  if(palm.travel>.28*palm.scale&&Math.abs(dx)<palm.travel*.4){
+  // A wave keeps its size. A push wobbles sideways while it shrinks.
+  if(palm.travel>.28*palm.scale&&Math.abs(dx)<palm.travel*.4&&(!palm.shrinking||scale>palm.scale*.97)){
    palm=null;return
   }
   if(palm.count<3||now-palm.since<160)return
   const sideways=Math.abs(dx)>.44*palm.scale&&Math.abs(dx)>.74*palm.travel&&Math.abs(dy)<.85*Math.abs(dx)
-  const forward=palm.shrinking>=2&&span<palm.span*.84&&length<palm.length*.84&&
+  // Fingers tilt as the arm extends, so width and length shrink unequally.
+  const forward=palm.shrinking>=2&&Math.sqrt(span*length/(palm.span*palm.length))<.84&&span<palm.span*.93&&length<palm.length*.93&&
    Math.abs((span/length)/(palm.span/palm.length)-1)<.34&&Math.hypot(dx,dy)<.8*palm.scale
   // Start a new stroke when the hand reverses at the edge of the frame.
   if(sideways&&((center.x>.8&&dx>0)||(center.x<.2&&dx<0))){palm=null;return}
@@ -85,7 +92,7 @@ export function handGestures(emit){
 export async function createHands({emit,onError,onQuality}){
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')
   throw new Error('This browser needs support for background graphics to use hand controls.')
- const worker=new Worker(new URL('./hands-worker.mjs?v=08',import.meta.url),{type:'module'})
+ const worker=new Worker(new URL('./hands-worker.mjs?v=09',import.meta.url),{type:'module'})
  const gestures=handGestures(emit),guard=handGuard()
  let epoch=0,sentEpoch=0,sentAt=0
  function reset(){epoch++;clearTimeout(stale);gestures.lost();guard.reset()}
@@ -141,7 +148,7 @@ export async function createHands({emit,onError,onQuality}){
    clearTimeout(stale)
    if(epoch!==sentEpoch)return
    const age=performance.now()-sentAt,state=guard.assess(data,age)
-   onQuality?.(state,age,data.quality)
+   onQuality?.(state,age,data.quality,data.inferenceMs)
    if(!state.allow){gestures.lost();return}
    gestures.feed(data)
    stale=setTimeout(()=>{
